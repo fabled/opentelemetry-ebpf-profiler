@@ -425,17 +425,19 @@ var (
 	_ = [1]struct{}{}[unsafe.Offsetof(support.StackDelta{}.AddrLow)]
 	_ = [1]struct{}{}[unsafe.Offsetof(support.StackDelta{}.UnwindInfo)/2-1]
 	_ = [1]struct{}{}[unsafe.Sizeof(support.StackDeltaMeta{})/unsafe.Sizeof(support.StackDeltaPair{})-1]
+	_ = [1]struct{}{}[unsafe.Sizeof(support.SimpleUnwindInfo{})/unsafe.Sizeof(support.StackDeltaPair{})-1]
 )
 
 // UpdateExeIDToStackDeltas creates a nested map for fileID in the eBPF map exeIDTostack_deltas,
-// and inserts the meta entry, the page descriptors and the stack delta pairs into it.
-// Returns the size of the nested map or error.
+// and inserts the meta entry, the page descriptors, the simple unwind infos and the
+// stack delta pairs into it. Returns the size of the nested map or error.
 func (impl *ebpfMapsImpl) UpdateExeIDToStackDeltas(fileID host.FileID,
 	deltas []ebpfapi.StackDelta, pageDescs []ebpfapi.StackDeltaPageDesc,
-	firstPage uint64,
+	unwindInfos []ebpfapi.SimpleUnwindInfo, firstPage uint64,
 ) (numEntries uint32, err error) {
-	// The meta entry and the page descriptors precede the pairs.
-	pairBase := 1 + len(pageDescs)
+	// The meta entry, the page descriptors and the simple unwind infos precede the pairs.
+	infoBase := 1 + len(pageDescs)
+	pairBase := infoBase + len(unwindInfos)
 	n := pairBase + (len(deltas)+1)/2
 	if n > maxStackDeltaEntries {
 		return 0, fmt.Errorf("too many stack delta entries: %d > %d", n, maxStackDeltaEntries)
@@ -508,6 +510,23 @@ func (impl *ebpfMapsImpl) UpdateExeIDToStackDeltas(fileID host.FileID,
 			fmt.Errorf("failed to batch insert %d page descriptors for 0x%x "+
 				"into exeIDTostack_deltas: %v",
 				len(pageDescs), fileID, err))
+	}
+
+	if len(unwindInfos) > 0 {
+		infoKeys := make([]uint32, len(unwindInfos))
+		for index := range unwindInfos {
+			infoKeys[index] = uint32(infoBase + index)
+		}
+		_, err = innerMap.BatchUpdate(
+			ptrCastMarshaler[uint32](infoKeys),
+			ptrCastMarshaler[support.SimpleUnwindInfo](unwindInfos),
+			&cebpf.BatchOptions{Flags: uint64(cebpf.UpdateAny)})
+		if err != nil {
+			return 0, impl.trackMapError(metrics.IDExeIDToStackDeltasBatchUpdate,
+				fmt.Errorf("failed to batch insert %d unwind infos for 0x%x "+
+					"into exeIDTostack_deltas: %v",
+					len(unwindInfos), fileID, err))
+		}
 	}
 
 	metaKey := uint32(0)

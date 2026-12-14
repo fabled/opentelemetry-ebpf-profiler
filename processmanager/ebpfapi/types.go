@@ -14,3 +14,7 @@ type StackDelta = support.StackDelta
 // StackDeltaPageDesc describes the stack delta data of a single 64kB code page in the
 // per-executable stack delta map. Aliased to the eBPF header version.
 type StackDeltaPageDesc = support.StackDeltaPageDesc
+
+// SimpleUnwindInfo is the compact unwind info stored per executable in the stack
+// delta map. Aliased to the eBPF header version.
+type SimpleUnwindInfo = support.SimpleUnwindInfo

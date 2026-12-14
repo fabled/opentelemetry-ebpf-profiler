@@ -50,9 +50,23 @@ const (
 )
 
 const (
-	DeltaCommandFlag = 0x8000
+	DeltaTypeMask    = 0xc000
+	DeltaValueMask   = 0x3fff
+	DeltaTypeSimple  = 0x0
+	DeltaTypeGlobal  = 0x4000
+	DeltaTypeInline  = 0x8000
+	DeltaTypeCommand = 0xc000
 
-	MergeOpcodeNegative = 0x80
+	DeltaInlineX86FP         = 0x2000
+	DeltaInlineX86ParamMask  = 0x1fff
+	DeltaInlineX86ParamShift = 0x3
+
+	DeltaInlineARM64FormShift    = 0xc
+	DeltaInlineARM64ParamMask    = 0xfff
+	DeltaInlineARM64ParamShift   = 0x4
+	DeltaInlineARM64FormLR       = 0x0
+	DeltaInlineARM64FormFrameSP  = 0x1
+	DeltaInlineARM64FormFrameCFA = 0x2
 )
 
 const (
@@ -64,7 +78,7 @@ const (
 	SysAnalysisReadTask = 0x2
 )
 
-const UnwindInfoMaxEntries = 0x8000
+const UnwindInfoMaxEntries = 0x4000
 
 const (
 	MetricIDBeginCumulative = 0x75
@@ -189,6 +203,12 @@ type StackDeltaPageDesc struct {
 	NumPairs     uint16
 	FallbackInfo uint16
 }
+type SimpleUnwindInfo struct {
+	Param    int32
+	AuxParam int16
+	Flags    uint8
+	Merge    uint8
+}
 type SystemAnalysis struct {
 	Type    uint32
 	Tid     uint32
@@ -231,12 +251,12 @@ type Trace struct {
 	Pad_cgo_0         [4]byte
 }
 type UnwindInfo struct {
-	Flags       uint8
-	BaseReg     uint8
-	AuxBaseReg  uint8
-	MergeOpcode uint8
-	Param       int32
-	AuxParam    int32
+	Flags      uint8
+	BaseReg    uint8
+	AuxBaseReg uint8
+	Reserved   uint8
+	Param      int32
+	AuxParam   int32
 }
 
 type BEAMProcInfo struct {
@@ -421,13 +441,23 @@ const (
 	UnwindFlagLeafOnly uint8 = 0x4
 	UnwindFlagDerefCfa uint8 = 0x8
 
+	UnwindSimpleBaseFP uint8 = 0x1
+	UnwindSimpleFrame  uint8 = 0x2
+	UnwindSimpleRALR   uint8 = 0x4
+
+	UnwindMergeNone   uint8 = 0x0
+	UnwindMergeAdd    uint8 = 0x1
+	UnwindMergeSub    uint8 = 0x2
+	UnwindMergeEntry1 uint8 = 0x1
+	UnwindMergeEntry2 uint8 = 0x2
+
 	UnwindCommandInvalid      int32 = 0x0
 	UnwindCommandStop         int32 = 0x1
 	UnwindCommandPLT          int32 = 0x2
 	UnwindCommandSignal       int32 = 0x3
 	UnwindCommandFramePointer int32 = 0x4
-	UnwindCommandGoAsmcgocall int32 = 0x4005
-	UnwindCommandGoMorestack  int32 = 0x4006
+	UnwindCommandGoAsmcgocall int32 = 0x2005
+	UnwindCommandGoMorestack  int32 = 0x2006
 
 	UnwindDerefMask       int32 = 0x7
 	UnwindDerefMultiplier int32 = 0x8

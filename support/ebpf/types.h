@@ -396,9 +396,10 @@ typedef enum TracePrograms {
   NUM_TRACER_PROGS,
 } TracePrograms;
 
-// Maximum number of unique stack deltas needed on a system. The maximum
-// we can use since STACK_DELTA_COMMAND_FLAG uses the top bit.
-#define UNWIND_INFO_MAX_ENTRIES 32768
+// Maximum number of unique complex unwind infos needed on a system. This is the
+// index space of the unwind info array in StackDelta's unwindInfo, see
+// STACK_DELTA_TYPE_GLOBAL.
+#define UNWIND_INFO_MAX_ENTRIES 16384
 
 // TSDInfo contains data needed to extract Thread Specific Data (TSD) values
 typedef struct TSDInfo {
@@ -967,15 +968,54 @@ typedef struct PerCPURecord {
 _Static_assert(sizeof(struct PerCPURecord) <= (32 << 10), "Per CPU record too large");
 
 // UnwindInfo contains the unwind information needed to unwind one frame
-// from a specific address.
+// from a specific address. It is the generic form that can express all the
+// supported unwind rules. In the eBPF maps it is used only for the complex
+// rules stored in the system wide unwind info array: the common rules use the
+// compact SimpleUnwindInfo.
 typedef struct UnwindInfo {
-  u8 flags;       // flags: UNWIND_FLAG_*
-  u8 baseReg;     // base register to calculate CFA from
-  u8 auxBaseReg;  // base register to calculate FP (x86-64) or RA[+FP] (aarch64)
-  u8 mergeOpcode; // opcode for generating next stack delta, see below
-  s32 param;      // parameter for the CFA expression
-  s32 auxParam;   // parameter for the FP expression
+  u8 flags;      // flags: UNWIND_FLAG_*
+  u8 baseReg;    // base register to calculate CFA from
+  u8 auxBaseReg; // base register to calculate FP (x86-64) or RA[+FP] (aarch64)
+  u8 reserved;   // unused, must be zero
+  s32 param;     // parameter for the CFA expression
+  s32 auxParam;  // parameter for the FP expression
 } UnwindInfo;
+
+// SimpleUnwindInfo is the compact unwind info for the common unwind rules where:
+//  - CFA is "SP + param" or "FP + param"
+//  - x86-64: FP is unchanged (auxParam is zero), or read from "CFA + auxParam"
+//  - aarch64: RA is in the link register, or read from "CFA + auxParam". The
+//    FP is read from the preceding stack slot if UNWIND_SIMPLE_FRAME is set.
+// These are stored per executable in the stack delta map, or encoded directly
+// to StackDelta's unwindInfo, see STACK_DELTA_TYPE_INLINE.
+typedef struct SimpleUnwindInfo {
+  s32 param;    // offset from the base register to CFA
+  s16 auxParam; // offset from CFA to the saved FP (x86-64) or RA (aarch64)
+  u8 flags;     // flags: UNWIND_SIMPLE_*
+  u8 merge;     // the merged stack delta if any: UNWIND_MERGE_*
+} SimpleUnwindInfo;
+
+// CFA is calculated from FP instead of SP
+#define UNWIND_SIMPLE_BASE_FP (1 << 0)
+// A full FP+RA frame record is present (aarch64)
+#define UNWIND_SIMPLE_FRAME   (1 << 1)
+// RA is in the link register (aarch64)
+#define UNWIND_SIMPLE_RA_LR   (1 << 2)
+
+// Two consecutive stack deltas can be merged to one SimpleUnwindInfo. The
+// address distance between them is implicit: the first one covers exactly one
+// (or two) machine instruction, so a valid PC is either at the stack delta's
+// address or past the merged instruction.
+#define UNWIND_MERGE_NONE    0
+// x86-64: The unwind info is for the first instruction. After it 'param' is
+// 8 bytes larger (push) or smaller (pop).
+#define UNWIND_MERGE_ADD     1
+#define UNWIND_MERGE_SUB     2
+// aarch64: The unwind info takes effect after the first (or second) instruction.
+// Before that the function entry rule applies: CFA is SP, and RA is in the
+// link register.
+#define UNWIND_MERGE_ENTRY_1 1
+#define UNWIND_MERGE_ENTRY_2 2
 
 // UNWIND_REF_* values are used for 'baseReg' and auxBaseReg'.
 // This must be in sync with the registers struct in struct UnwindState.
@@ -1012,16 +1052,11 @@ typedef struct UnwindInfo {
 // This assumes register size offsets are used.
 #define UNWIND_DEREF_MULTIPLIER 8
 
-// The 8-bit mergeOpcode consists of two separate fields:
-//  1 bit   the adjustment to 'param' is negative (-8), if not set positive (+8)
-//  7 bits  the difference to next 'addrLow'
-#define MERGEOPCODE_NEGATIVE 0x80
-
 // StackDelta an array entry that we will bsearch into that keeps address and stack
 // unwind info, per executable.
 typedef struct StackDelta {
   u16 addrLow;    // the low 16-bits of the ELF virtual address to which this stack delta applies
-  u16 unwindInfo; // index of UnwindInfo, or UNWIND_COMMAND_* if STACK_DELTA_COMMAND_FLAG is set
+  u16 unwindInfo; // encoded unwind info, see STACK_DELTA_TYPE_MASK
 } StackDelta;
 
 // StackDeltaPair is the ebpf array map entry for stack deltas: the kernel
@@ -1048,9 +1083,9 @@ _Static_assert(
   "StackDeltaPageDesc and StackDeltaPair sizes must equal");
 
 // StackDeltaMeta is the first entry of the stack delta map of an executable.
-// The map holds the page descriptors after it, and then the stack delta
-// pairs. All values fit 32 bits: the page numbers are 64kB offsets of the
-// user space text.
+// The map holds the page descriptors after it, then the SimpleUnwindInfo
+// entries of the executable, and then the stack delta pairs. All values fit
+// 32 bits: the page numbers are 64kB offsets of the user space text.
 typedef struct StackDeltaMeta {
   u32 firstPage; // page number of the first StackDeltaPageDesc entry
   u32 numPages;  // number of StackDeltaPageDesc entries
@@ -1059,18 +1094,48 @@ typedef struct StackDeltaMeta {
 _Static_assert(
   sizeof(struct StackDeltaMeta) == sizeof(struct StackDeltaPair),
   "StackDeltaMeta and StackDeltaPair sizes must equal");
+_Static_assert(
+  sizeof(struct SimpleUnwindInfo) == sizeof(struct StackDeltaPair),
+  "SimpleUnwindInfo and StackDeltaPair sizes must equal");
 
-// unwindInfo flag indicating that the value is UNWIND_COMMAND_* value and not an index to
-// the unwind info array.
-#define STACK_DELTA_COMMAND_FLAG 0x8000UL
+// The 16-bit unwindInfo of a stack delta has a 2-bit type and a 14-bit value.
+#define STACK_DELTA_TYPE_MASK  0xc000UL
+#define STACK_DELTA_VALUE_MASK 0x3fffUL
+
+// The value is an index to the SimpleUnwindInfo entries of the executable.
+#define STACK_DELTA_TYPE_SIMPLE  0x0000UL
+// The value is an index to the system wide unwind info array of UnwindInfo.
+#define STACK_DELTA_TYPE_GLOBAL  0x4000UL
+// The value is an inline encoded SimpleUnwindInfo, see STACK_DELTA_INLINE_*.
+#define STACK_DELTA_TYPE_INLINE  0x8000UL
+// The value is an UNWIND_COMMAND_* value.
+#define STACK_DELTA_TYPE_COMMAND 0xc000UL
+
+// The inline encoded SimpleUnwindInfo has SP as the base register and no merged
+// stack delta. The value is:
+//   x86-64:  1 bit   FP is saved at CFA-16, if not set FP is unchanged
+//            13 bits 'param' in units of 8 bytes
+//   aarch64: 2 bits  STACK_DELTA_INLINE_ARM64_FORM_*
+//            12 bits 'param' in units of 16 bytes
+#define STACK_DELTA_INLINE_X86_FP          0x2000UL
+#define STACK_DELTA_INLINE_X86_PARAM_MASK  0x1fffUL
+#define STACK_DELTA_INLINE_X86_PARAM_SHIFT 3
+
+#define STACK_DELTA_INLINE_ARM64_FORM_SHIFT     12
+#define STACK_DELTA_INLINE_ARM64_PARAM_MASK     0x0fffUL
+#define STACK_DELTA_INLINE_ARM64_PARAM_SHIFT    4
+// RA is in the link register
+#define STACK_DELTA_INLINE_ARM64_FORM_LR        0UL
+// The FP+RA frame record is at SP: RA is at CFA-param+8
+#define STACK_DELTA_INLINE_ARM64_FORM_FRAME_SP  1UL
+// The FP+RA frame record is at CFA-16: RA is at CFA-8
+#define STACK_DELTA_INLINE_ARM64_FORM_FRAME_CFA 2UL
 
 // Commands carrying this bit are implemented by the native unwinder only. The combined
 // interpreter+native programs report such a frame to their caller instead of unwinding it
 // themselves, so that the implementation is not inlined into them. Keeping this a property
 // of the command means a new native-only command cannot forget to opt in.
-// Only meaningful when STACK_DELTA_COMMAND_FLAG is set, so it does not reduce the index
-// space of the unwind info array.
-#define STACK_DELTA_NATIVE_COMMAND_BIT 0x4000UL
+#define STACK_DELTA_NATIVE_COMMAND_BIT 0x2000UL
 
 // Unsupported or no value for the register
 #define UNWIND_COMMAND_INVALID       0

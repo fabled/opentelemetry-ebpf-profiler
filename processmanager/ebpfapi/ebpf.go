@@ -28,10 +28,12 @@ type EbpfHandler interface {
 	UpdateUnwindInfo(index uint16, info stackdeltatypes.UnwindInfo) error
 
 	// UpdateExeIDToStackDeltas defines a function that updates the eBPF maps for
-	// host.FileID with the given stack deltas and their page descriptors. firstPage
-	// is the page number of the first entry of pageDescs. It returns the inner map size.
+	// host.FileID with the given stack deltas, their page descriptors and the simple
+	// unwind infos the stack deltas refer to. firstPage is the page number of the
+	// first entry of pageDescs. It returns the inner map size.
 	UpdateExeIDToStackDeltas(fileID host.FileID, deltas []StackDelta,
-		pageDescs []StackDeltaPageDesc, firstPage uint64) (uint32, error)
+		pageDescs []StackDeltaPageDesc, unwindInfos []SimpleUnwindInfo,
+		firstPage uint64) (uint32, error)
 
 	// DeleteExeIDToStackDeltas defines a function that removes the entries from the outer eBPF
 	// map exe_id_to_stack_deltas and its associated inner map entries.

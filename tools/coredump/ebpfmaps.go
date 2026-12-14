@@ -171,12 +171,14 @@ func (emc *ebpfMapsCoredump) UpdateUnwindInfo(index uint16, info sdtypes.UnwindI
 // Stack delta management
 func (emc *ebpfMapsCoredump) UpdateExeIDToStackDeltas(fileID host.FileID,
 	deltaArrays []pmebpf.StackDelta, pageDescs []pmebpf.StackDeltaPageDesc,
-	firstPage uint64,
+	unwindInfos []pmebpf.SimpleUnwindInfo, firstPage uint64,
 ) (uint32, error) {
 	ctx := emc.ctx
 	entSize := int(C.sizeof_StackDeltaPair)
-	// The meta entry and the page descriptors precede the stack delta pairs.
-	base := 1 + len(pageDescs)
+	// The meta entry, the page descriptors and the simple unwind infos
+	// precede the stack delta pairs.
+	infoBase := 1 + len(pageDescs)
+	base := infoBase + len(unwindInfos)
 	numEntries := base + (len(deltaArrays)+1)/2
 	deltas := C.malloc(C.size_t(numEntries * entSize))
 	*(*C.StackDeltaMeta)(deltas) = C.StackDeltaMeta{
@@ -190,6 +192,10 @@ func (emc *ebpfMapsCoredump) UpdateExeIDToStackDeltas(fileID host.FileID,
 			numPairs:     C.u16(desc.NumPairs),
 			fallbackInfo: C.u16(desc.FallbackInfo),
 		}
+	}
+	for index, info := range unwindInfos {
+		entry := (*support.SimpleUnwindInfo)(unsafe.Add(deltas, uintptr((infoBase+index)*entSize)))
+		*entry = info
 	}
 	for index, delta := range deltaArrays {
 		pair := (*C.StackDeltaPair)(unsafe.Add(deltas, uintptr((base+index/2)*entSize)))

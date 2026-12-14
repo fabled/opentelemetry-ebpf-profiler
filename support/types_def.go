@@ -58,9 +58,23 @@ const (
 )
 
 const (
-	DeltaCommandFlag = C.STACK_DELTA_COMMAND_FLAG
+	DeltaTypeMask    = C.STACK_DELTA_TYPE_MASK
+	DeltaValueMask   = C.STACK_DELTA_VALUE_MASK
+	DeltaTypeSimple  = C.STACK_DELTA_TYPE_SIMPLE
+	DeltaTypeGlobal  = C.STACK_DELTA_TYPE_GLOBAL
+	DeltaTypeInline  = C.STACK_DELTA_TYPE_INLINE
+	DeltaTypeCommand = C.STACK_DELTA_TYPE_COMMAND
 
-	MergeOpcodeNegative = C.MERGEOPCODE_NEGATIVE
+	DeltaInlineX86FP         = C.STACK_DELTA_INLINE_X86_FP
+	DeltaInlineX86ParamMask  = C.STACK_DELTA_INLINE_X86_PARAM_MASK
+	DeltaInlineX86ParamShift = C.STACK_DELTA_INLINE_X86_PARAM_SHIFT
+
+	DeltaInlineARM64FormShift    = C.STACK_DELTA_INLINE_ARM64_FORM_SHIFT
+	DeltaInlineARM64ParamMask    = C.STACK_DELTA_INLINE_ARM64_PARAM_MASK
+	DeltaInlineARM64ParamShift   = C.STACK_DELTA_INLINE_ARM64_PARAM_SHIFT
+	DeltaInlineARM64FormLR       = C.STACK_DELTA_INLINE_ARM64_FORM_LR
+	DeltaInlineARM64FormFrameSP  = C.STACK_DELTA_INLINE_ARM64_FORM_FRAME_SP
+	DeltaInlineARM64FormFrameCFA = C.STACK_DELTA_INLINE_ARM64_FORM_FRAME_CFA
 )
 
 const (
@@ -145,6 +159,7 @@ type StackDelta C.StackDelta
 type StackDeltaPair C.StackDeltaPair
 type StackDeltaMeta C.StackDeltaMeta
 type StackDeltaPageDesc C.StackDeltaPageDesc
+type SimpleUnwindInfo C.SimpleUnwindInfo
 type SystemAnalysis C.SystemAnalysis
 type TSDInfo C.TSDInfo
 type TLSVarInfo C.TLSVarInfo
@@ -193,6 +208,18 @@ const (
 	UnwindFlagFrame    uint8 = C.UNWIND_FLAG_FRAME
 	UnwindFlagLeafOnly uint8 = C.UNWIND_FLAG_LEAF_ONLY
 	UnwindFlagDerefCfa uint8 = C.UNWIND_FLAG_DEREF_CFA
+
+	// UnwindSimple flags from the C header file
+	UnwindSimpleBaseFP uint8 = C.UNWIND_SIMPLE_BASE_FP
+	UnwindSimpleFrame  uint8 = C.UNWIND_SIMPLE_FRAME
+	UnwindSimpleRALR   uint8 = C.UNWIND_SIMPLE_RA_LR
+
+	// UnwindMerge values from the C header file
+	UnwindMergeNone   uint8 = C.UNWIND_MERGE_NONE
+	UnwindMergeAdd    uint8 = C.UNWIND_MERGE_ADD
+	UnwindMergeSub    uint8 = C.UNWIND_MERGE_SUB
+	UnwindMergeEntry1 uint8 = C.UNWIND_MERGE_ENTRY_1
+	UnwindMergeEntry2 uint8 = C.UNWIND_MERGE_ENTRY_2
 
 	// UnwindCommands from the C header file
 	UnwindCommandInvalid      int32 = C.UNWIND_COMMAND_INVALID
